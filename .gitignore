@@ -1,0 +1,11 @@
+*
+!.gitignore
+!README.md
+!requirements.txt
+!.github/
+!.github/workflows/
+!.github/workflows/pilot.yml
+!parser/
+!parser/*.py
+!tests/
+!tests/test_*.py
