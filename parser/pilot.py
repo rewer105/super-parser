@@ -1,4 +1,4 @@
-"""Read-only pilot. Only fixed labels, counts and status codes leave the process."""
+"""Browser and catalog helpers. Report callbacks must remain private."""
 import os
 import socket
 import time
@@ -15,7 +15,7 @@ MAX_PAGES = 35
 SAMPLE = 5
 
 
-def discover(fetch):
+def discover(fetch, references=None):
     """Breadth first across all roots, with a shared page budget."""
     pending = deque((key, url, 0) for key, url in ROOTS.items())
     seen = set()
@@ -42,10 +42,12 @@ def discover(fetch):
         except (ValueError, AssertionError):
             issues[key].add("BAD_INDEX")
             continue
-        for href, label, _ in index.links:
+        for href, label, section in index.links:
             path = urlsplit(href).path
             if path.startswith(DOC):
                 links[key].setdefault(href, label)
+                if references is not None:
+                    references.append((key, href, label, section, url))
             elif (href not in seen and path.startswith(urlsplit(ROOTS[key]).path)
                   and path != urlsplit(url).path):
                 if depth < 3:
@@ -143,7 +145,7 @@ def guard(route):
         route.abort()
 
 
-def run(emit):
+def run(emit, collect=audit):
     ips = {row[4][0] for row in socket.getaddrinfo(HOST, 443, type=socket.SOCK_STREAM)}
     if not ips or not all(ip_address(ip).is_global for ip in ips):
         emit("DNS_REJECTED")
@@ -162,27 +164,11 @@ def run(emit):
             ctx = browser.new_context(service_workers="block", accept_downloads=False)
             ctx.route("**/*", guard)
             ctx.route_web_socket("**/*", lambda ws: ws.close())
-            return audit(browser_fetch(ctx), emit)
+            return collect(browser_fetch(ctx), emit)
         finally:
             browser.close()
 
 
-def main():
-    def emit(line):
-        print(line, flush=True)
-        if os.getenv("GITHUB_STEP_SUMMARY"):
-            with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf8") as file:
-                file.write(line + "\n\n")
-    emit("## Проверка каталога расписаний")
-    try:
-        result = run(emit)
-        if result is None:
-            return 1
-        return 0 if result else 2
-    except Exception as exc:
-        emit("Ошибка запуска или браузера — " + type(exc).__name__)
-        return 1
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from .secure import main
+    raise SystemExit(main("pilot"))
