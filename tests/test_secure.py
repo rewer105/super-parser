@@ -23,10 +23,17 @@ def offline(emit, collect):
 class AuditTests(unittest.TestCase):
     def test_duplicates(self):
         files = {}
-        self.assertTrue(full_audit(site, lambda _: None, files))
+        from parser.catalog import ROOTS, DOC
+
+        def repeated(url):
+            if url == ROOTS["ГМУ"]:
+                extra = f'<a href="{DOC}second.html">1 ИСОСП (б)</a>'
+                return "OK", site(url)[1] + extra, url
+            return site(url)
+        self.assertFalse(full_audit(repeated, lambda _: None, files))
         self.assertIn(b"DUPLICATE_DOCUMENT", files["conflicts.csv"])
         self.assertIn(b"GIA_REVIEW", files["conflicts.csv"])
-        self.assertEqual(len(files["sources.csv"].splitlines()), 8)
+        self.assertEqual(len(files["sources.csv"].splitlines()), 9)
         self.assertEqual(category("X", "", CONTROL), "Семестр 2")
 
     def test_source_error(self):
@@ -77,7 +84,7 @@ class EncryptionTests(unittest.TestCase):
     def test_two_recipients(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            self.assertEqual(publish("full", self.output, self.keyfile, offline), "complete")
+            self.assertEqual(publish("full", self.output, self.keyfile, offline), "partial")
         self.assertEqual(output.getvalue(), "")
         self.assertEqual([p.name for p in self.output.iterdir()], ["report.zip.age"])
         data = (self.output/"report.zip.age").read_bytes()
@@ -87,7 +94,7 @@ class EncryptionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             with zipfile.ZipFile(io.BytesIO(result.stdout)) as z:
                 self.assertIsNone(z.testzip())
-                self.assertEqual(len(z.namelist()), 7)
+                self.assertEqual(len(z.namelist()), 14)
                 self.assertEqual(json.loads(z.read("manifest.json"))["mode"], "full")
         self.assertNotEqual(self.decrypt(data, 2).returncode, 0)
         self.assertNotEqual(self.decrypt(data[:-1]+bytes([data[-1]^1]), 0).returncode, 0)

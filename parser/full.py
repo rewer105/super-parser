@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, unquote
 
 from .catalog import inspect_html, norm
 from .pilot import discover
+from .analysis import ACCEPTED, analyze, match_group, record
 
 
 def csv_bytes(fields, rows):
@@ -52,6 +53,7 @@ def full_audit(fetch, emit, files):
         bindings[url].append((faculty, label, section, tag, parent))
 
     sources, errors, conflicts, associations = [], [], [], []
+    aliases, unresolved, records = [], [], []
     groups = defaultdict(set)
     slots = defaultdict(dict)
     names = {}
@@ -78,28 +80,37 @@ def full_audit(fetch, emit, files):
         if status != "OK":
             errors.append((number, url, status))
         targets = set()
+        decisions = []
         for faculty, label, section, tag, parent in refs_for_url:
-            decision = status
-            if status == "OK":
-                if not norm(group) or norm(label) != norm(group):
-                    decision = "GROUP_MISMATCH"
-                elif faculty == "ГИА":
-                    decision = "GIA_REVIEW"
-                else:
-                    targets.add((faculty, norm(group)))
-                if decision != "OK":
-                    conflicts.append((decision, faculty, label, "", "", number, ""))
-            associations.append((number, faculty, label, section, tag, parent, decision))
+            decision = match_group(faculty, label, group) if status == "OK" else status
+            decisions.append((faculty, label, section, tag, parent, decision))
+            if decision in ACCEPTED:
+                targets.add((faculty, norm(group)))
+        reasons = sorted({d[-1] for d in decisions if d[-1] not in ACCEPTED})
         if len(targets) > 1:
-            conflicts.append(("AMBIGUOUS", "", group, "", "", number, ""))
+            reasons.append("AMBIGUOUS")
+        if reasons:
             targets.clear()
+        for faculty, label, section, tag, parent, decision in decisions:
+            if reasons and decision in ACCEPTED:
+                decision = "AMBIGUOUS"
+            if decision not in ACCEPTED:
+                unresolved.append((number, faculty, label, group, decision, len(events), url))
+                if status == "OK":
+                    conflicts.append((decision, faculty, label, "", "", number, ""))
+            elif decision != "OK":
+                aliases.append((number, faculty, label, group, decision, len(events)))
+            associations.append((number, faculty, label, section, tag, parent, decision))
+        faculty = next(iter(targets))[0] if targets else ""
+        batch = [record(e, number, idx, faculty, reasons) for idx, e in enumerate(events, 1)]
+        records.extend(batch)
         dates = [e.date for e in events]
         total += len(events)
         duplicate_of = ""
         if events:
-            rows = sorted((e.date, e.lesson_number, e.lesson_type, e.subject,
+            rows = sorted((e.date, e.lesson_number, e.raw_time, e.lesson_type, e.subject,
                            e.teacher, e.room) for e in events)
-            digest = hashlib.sha256(json.dumps([norm(group), rows]).encode()).hexdigest()
+            digest = hashlib.sha256(json.dumps([faculty, norm(group), rows]).encode()).hexdigest()
             first = signatures.setdefault(digest, number)
             if first != number:
                 duplicate_of = first
@@ -109,9 +120,9 @@ def full_audit(fetch, emit, files):
         for key in targets:
             names[key] = group
             groups[key].add(number)
-            for e in events:
+            for e, item in zip(events, batch):
                 slot = slots[key, e.date, e.lesson_number]
-                fields = (e.lesson_type, e.subject, e.teacher, e.room)
+                fields = (item["start"], item["end"], e.lesson_type, e.subject, e.teacher, e.room)
                 fingerprint = hashlib.sha256(json.dumps(fields).encode()).digest()
                 if fingerprint in slot:
                     duplicates += 1
@@ -120,6 +131,14 @@ def full_audit(fetch, emit, files):
                         conflicts.append(("SLOT_REVIEW", key[0], group, e.date, e.lesson_number,
                                           next(iter(slot.values())), number))
                     slot[fingerprint] = number
+    files["aliases.csv"] = csv_bytes("id faculty label document rule lessons", aliases)
+    files["unresolved.csv"] = csv_bytes("id faculty label document reason lessons url", unresolved)
+    files["events.jsonl"] = b"".join(
+        (json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+        for row in records)
+    held = sum(bool(row["review"]) for row in records)
+    emit(f"Нормализовано привязок {len(aliases)}. Вне сопоставления {held} строк занятий.")
+    analyze(records, files, csv_bytes, emit)
     files["groups.csv"] = csv_bytes("faculty group source_count source_ids", (
         (key[0], names[key], len(ids), " ".join(map(str, sorted(ids))))
         for key, ids in sorted(groups.items())))
@@ -140,4 +159,4 @@ def full_audit(fetch, emit, files):
         emit(f"- {key} | {count}")
     emit(f"Ошибок {len(errors)}, записей для проверки {len(conflicts)}.")
     emit(f"Длительность обследования {round(time.monotonic()-started, 1)} с.")
-    return bool(groups) and not errors
+    return bool(groups) and not errors and not unresolved

@@ -48,6 +48,7 @@ class Lesson:
     subject: str
     teacher: str
     room: str
+    raw_time: str = ""
 
 
 class _ScheduleHTMLParser(HTMLParser):
@@ -176,7 +177,9 @@ def _parse_teacher_room_cell(cell_lines: List[str]) -> tuple[str, str]:
 
 def _parse_block(block: dict) -> List[Lesson]:
     group, week_number, week_start = _parse_header(block["header"])
-    day_rows = [row for row in block["rows"] if row and row[0].strip()][2:]  # без строк "Пары"/"Время"
+    rows = [row for row in block["rows"] if row and row[0].strip()]
+    times = rows[1] if len(rows) > 1 else []
+    day_rows = rows[2:]
 
     lessons: List[Lesson] = []
     for day_index, row in enumerate(day_rows[:DAY_ROWS]):
@@ -205,6 +208,7 @@ def _parse_block(block: dict) -> List[Lesson]:
                     subject=subject,
                     teacher=teacher,
                     room=room,
+                    raw_time=_normalize_ws(times[pair_index]) if pair_index < len(times) else "",
                 )
             )
     return lessons

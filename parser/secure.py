@@ -45,7 +45,7 @@ def build(mode, keys, runner):
     lines.insert(0, f"Режим {mode} · результат {status} · начало {started.isoformat()}")
     files["summary.md"] = ("\n\n".join(lines)+"\n").encode()
     files["manifest.json"] = json.dumps({
-        "version": 1, "mode": mode, "status": status, "started": started.isoformat(),
+        "version": 2, "mode": mode, "status": status, "started": started.isoformat(),
         "finished": datetime.now(timezone.utc).isoformat(),
         "run_id": os.getenv("GITHUB_RUN_ID"), "attempt": os.getenv("GITHUB_RUN_ATTEMPT"),
         "sha": os.getenv("GITHUB_SHA")}, indent=2).encode()
