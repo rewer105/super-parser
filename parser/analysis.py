@@ -1,7 +1,5 @@
 """Conservative group matching and event diagnostics. No publication."""
-from collections import defaultdict
 from dataclasses import asdict
-import json
 import re
 
 from .catalog import norm
@@ -57,9 +55,11 @@ def assignments(teacher, room):
     for i, label in enumerate(labels):
         person = parse_line(label)
         place = rooms[i] if len(rooms) == len(labels) else ""
-        if norm(place) in {"—", "-", "сдо", "онлайн", "аудиториянеуточнена"} or re.fullmatch(r"сдо\d+", norm(place)):
+        if norm(place) in {"—", "-", "аудиториянеуточнена"}:
             place = ""
-        yield {"teacher": "" if PLACEHOLDER.fullmatch(person.name) else person.name,
+        virtual = re.fullmatch(r"(?:сдо\d*|онлайн|online)", norm(place))
+        mode = "ONLINE" if virtual else ("OFFLINE" if place else "UNKNOWN")
+        yield {"mode": mode, "teacher": "" if PLACEHOLDER.fullmatch(person.name) else person.name,
                "subgroup": person.subgroup, "room": place}
 
 
@@ -74,67 +74,6 @@ def clean(value):
     return " ".join(value.casefold().split())
 
 
-def analyze(events, files, csv_bytes, emit):
-    """Keep original events for replay. Only analyze matched, distinct rows."""
-    resources = {"teacher": defaultdict(list), "room": defaultdict(list)}
-    streams = defaultdict(list)
-    subgroup_rows = []
-    seen = set()
-    for e in events:
-        if e["review"] or not e["faculty"]:
-            continue
-        key = (e["faculty"], norm(e["group"]))
-        date, start, end = e["date"], e["start"], e["end"]
-        signature = (key, date, e["lesson_number"], start, end, e["lesson_type"],
-                     e["subject"], e["teacher"], e["room"])
-        if signature in seen:
-            continue
-        seen.add(signature)
-        team = []
-        for a in e["assignments"]:
-            if a["subgroup"]:
-                subgroup_rows.append((e["id"], date, e["faculty"], e["group"],
-                                      a["subgroup"], a["teacher"], a["room"]))
-            team.append((clean(a["teacher"]), norm(a["room"]), a["subgroup"]))
-        if not start or not end:
-            continue
-        window = (date, start, end)
-        candidate = None
-        if (e["lesson_type_name"] and clean(e["subject"]) and team
-                and all(t and r and not sub for t, r, sub in team)):
-            candidate = (window, clean(e["subject"]), clean(e["lesson_type_name"]),
-                         tuple(sorted(team)))
-            streams[candidate].append((key, e))
-        for kind, idx in (("teacher", 0), ("room", 1)):
-            for name in {member[idx] for member in team if member[idx]}:
-                resources[kind][date, name].append((start, end, key, candidate, e["id"]))
-
-    rows = []
-    for (window, subject, kind, team), matches in streams.items():
-        if len({key for key, _ in matches}) < 2:
-            continue
-        labels = sorted({e["faculty"] + " / " + e["group"] for _, e in matches})
-        basis = "bells" if any(e["time_basis"] == "bells" for _, e in matches) else "document"
-        rows.append((*window, basis, subject, kind, json.dumps(team, ensure_ascii=False),
-                     " | ".join(labels), " ".join(e["id"] for _, e in matches)))
-    files["streams.csv"] = csv_bytes("date start end basis subject type team groups event_ids", rows)
-    files["subgroups.csv"] = csv_bytes("event date faculty group subgroup teacher room", subgroup_rows)
-    emit(f"Кандидатов на поток {len(rows)}, назначений подгрупп {len(subgroup_rows)}.")
-    for kind, buckets in resources.items():
-        conflicts = []
-        for (day, resource), items in buckets.items():
-            # Report a shared window once even if hundreds of events use the resource.
-            boundaries = sorted({t for item in items for t in item[:2]})
-            for start, end in zip(boundaries, boundaries[1:]):
-                active = [x for x in items if x[0] <= start and x[1] >= end]
-                if len(active) < 2:
-                    continue
-                candidate = active[0][3]
-                if (candidate and all(x[3] == candidate for x in active)
-                        and len({x[2] for x in active}) == len(active)):
-                    continue
-                conflicts.append((day, start, end, resource, len(active),
-                                  " ".join(x[4] for x in active)))
-        files[kind+"_conflicts.csv"] = csv_bytes(
-            "date overlap_start overlap_end resource count event_ids", conflicts)
-        emit(f"Интервалов для проверки ({kind}) {len(conflicts)}.")
+def analyze(events, files, csv_bytes, emit, periods=None):
+    from .merge import process
+    return process(events, files, csv_bytes, emit, periods or {})

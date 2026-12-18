@@ -94,7 +94,7 @@ class EncryptionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             with zipfile.ZipFile(io.BytesIO(result.stdout)) as z:
                 self.assertIsNone(z.testzip())
-                self.assertEqual(len(z.namelist()), 14)
+                self.assertEqual(len(z.namelist()), 17)
                 self.assertEqual(json.loads(z.read("manifest.json"))["mode"], "full")
         self.assertNotEqual(self.decrypt(data, 2).returncode, 0)
         self.assertNotEqual(self.decrypt(data[:-1]+bytes([data[-1]^1]), 0).returncode, 0)

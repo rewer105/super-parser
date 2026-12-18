@@ -55,11 +55,11 @@ def full_audit(fetch, emit, files):
     sources, errors, conflicts, associations = [], [], [], []
     aliases, unresolved, records = [], [], []
     groups = defaultdict(set)
-    slots = defaultdict(dict)
+    source_periods = defaultdict(set)
     names = {}
     signatures = {}
     checks = Counter()
-    total = duplicates = 0
+    total = 0
     emit("# Полное обследование каталога")
     for key, items in links.items():
         if not items:
@@ -100,6 +100,7 @@ def full_audit(fetch, emit, files):
                     conflicts.append((decision, faculty, label, "", "", number, ""))
             elif decision != "OK":
                 aliases.append((number, faculty, label, group, decision, len(events)))
+            source_periods[number].add(tag)
             associations.append((number, faculty, label, section, tag, parent, decision))
         faculty = next(iter(targets))[0] if targets else ""
         batch = [record(e, number, idx, faculty, reasons) for idx, e in enumerate(events, 1)]
@@ -120,17 +121,6 @@ def full_audit(fetch, emit, files):
         for key in targets:
             names[key] = group
             groups[key].add(number)
-            for e, item in zip(events, batch):
-                slot = slots[key, e.date, e.lesson_number]
-                fields = (item["start"], item["end"], e.lesson_type, e.subject, e.teacher, e.room)
-                fingerprint = hashlib.sha256(json.dumps(fields).encode()).digest()
-                if fingerprint in slot:
-                    duplicates += 1
-                else:
-                    if slot:
-                        conflicts.append(("SLOT_REVIEW", key[0], group, e.date, e.lesson_number,
-                                          next(iter(slot.values())), number))
-                    slot[fingerprint] = number
     files["aliases.csv"] = csv_bytes("id faculty label document rule lessons", aliases)
     files["unresolved.csv"] = csv_bytes("id faculty label document reason lessons url", unresolved)
     files["events.jsonl"] = b"".join(
@@ -138,20 +128,19 @@ def full_audit(fetch, emit, files):
         for row in records)
     held = sum(bool(row["review"]) for row in records)
     emit(f"Нормализовано привязок {len(aliases)}. Вне сопоставления {held} строк занятий.")
-    analyze(records, files, csv_bytes, emit)
+    conflicts.extend(analyze(records, files, csv_bytes, emit, source_periods))
     files["groups.csv"] = csv_bytes("faculty group source_count source_ids", (
         (key[0], names[key], len(ids), " ".join(map(str, sorted(ids))))
         for key, ids in sorted(groups.items())))
     files["sources.csv"] = csv_bytes(
         "id url final status detected_group lessons first last duplicate_of seconds", sources)
     files["bindings.csv"] = csv_bytes("id faculty label section period parent decision", associations)
-    files["conflicts.csv"] = csv_bytes("reason faculty group date pair source other", conflicts)
+    files["conflicts.csv"] = csv_bytes("reason faculty group date pair source other suggested_sources event_ids",
+        (tuple(row) + ("",) * (9-len(row)) for row in conflicts))
     files["errors.csv"] = csv_bytes("source url status", errors)
     emit(f"Уникальных документов {len(sources)}, строк занятий до объединения {total}.")
     emit(f"Кандидатов на группы по факультету и названию {len(groups)}. "
          f"Из них с несколькими документами {sum(len(x)>1 for x in groups.values())}.")
-    emit(f"Различных строк у сопоставленных групп {sum(map(len, slots.values()))}, "
-         f"точных повторов {duplicates}.")
     emit("Совпадение номера пары требует проверки подгрупп. Периоды определены по подписям и пути.")
     for key, urls in sorted(periods.items()):
         emit(f"- {key} | {len(urls)}")

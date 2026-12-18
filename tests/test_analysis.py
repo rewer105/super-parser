@@ -81,7 +81,7 @@ class Matching(unittest.TestCase):
     def test_missing_room_and_subgroups(self):
         cell = "пр. Тест<br>1 п/г Первый А.Б. / 2 п/г Второй В.Г. К_001"
         files = reports(event(1,"1 А",cell=cell),event(2,"2 А",cell=cell))
-        self.assertFalse(rows(files, "streams"))
+        self.assertEqual(rows(files, "streams")[0]["classification"], "SHARED_SUBGROUP")
         self.assertEqual([r["room"] for r in rows(files,"subgroups")], ["","К_001"] * 2)
         cell = "л. Тест<br>Первый А.Б."
         files = reports(event(1,"1 А",cell=cell),event(2,"2 А",cell=cell))

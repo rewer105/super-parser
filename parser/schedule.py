@@ -11,6 +11,7 @@ from typing import List, Optional
 
 TYPE_NAMES = {
     "л": "лекция",
+    "лек": "лекция",
     "пр": "практика",
     "фк": "физическая культура",
     "лаб": "лабораторная работа",
@@ -49,6 +50,8 @@ class Lesson:
     teacher: str
     room: str
     raw_time: str = ""
+    week_start: str = ""
+    week_end: str = ""
 
 
 class _ScheduleHTMLParser(HTMLParser):
@@ -135,10 +138,17 @@ def _split_cell_lines(cell_text: str) -> List[str]:
     return [line for line in lines if line and line != "_"]
 
 
+# Glued prefixes require a capitalized subject. Never split words like "Лекарства".
+PREFIX_TYPE = re.compile(r"^(?i:зач|экз|конс|лек)(?:\s+|(?=[А-ЯЁ][а-яё]))(.+)$")
+
+
 def _parse_type_subject(line: str) -> tuple[str, str]:
     match = TYPE_SUBJECT_RE.match(line)
     if match:
         return match.group("type").lower(), _normalize_ws(match.group("subject"))
+    match = PREFIX_TYPE.match(line)
+    if match:
+        return line[:match.start(1)].strip().lower(), _normalize_ws(match[1])
     match = TYPE_SUBJECT_NO_DOT_RE.match(line)
     if match:
         return match.group("type").lower(), _normalize_ws(match.group("subject"))
@@ -177,6 +187,8 @@ def _parse_teacher_room_cell(cell_lines: List[str]) -> tuple[str, str]:
 
 def _parse_block(block: dict) -> List[Lesson]:
     group, week_number, week_start = _parse_header(block["header"])
+    header = HEADER_RE.search(_normalize_ws(block["header"]))
+    week_end = _parse_date(header.group("date_to")).isoformat()
     rows = [row for row in block["rows"] if row and row[0].strip()]
     times = rows[1] if len(rows) > 1 else []
     day_rows = rows[2:]
@@ -200,6 +212,7 @@ def _parse_block(block: dict) -> List[Lesson]:
                 Lesson(
                     group=group,
                     week_number=week_number,
+                    week_start=week_start.isoformat(), week_end=week_end,
                     date=lesson_date.isoformat(),
                     weekday=weekday_label,
                     lesson_number=pair_index,
