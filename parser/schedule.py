@@ -18,6 +18,7 @@ TYPE_NAMES = {
     "сем": "семинар",
     "конс": "консультация",
     "зач": "зачёт",
+    "диф.зач": "дифференцированный зачёт",
     "экз": "экзамен",
 }
 
@@ -143,6 +144,9 @@ PREFIX_TYPE = re.compile(r"^(?i:зач|экз|конс|лек)(?:\s+|(?=[А-ЯЁ
 
 
 def _parse_type_subject(line: str) -> tuple[str, str]:
+    diff = re.match(r"^(?i:диф\s*\.?\s*зач)(?:\.\s*|\s+|(?=[А-ЯЁA-Z0-9]))(.+)$", line)
+    if diff:
+        return "диф.зач", _normalize_ws(diff[1])
     match = TYPE_SUBJECT_RE.match(line)
     if match:
         return match.group("type").lower(), _normalize_ws(match.group("subject"))

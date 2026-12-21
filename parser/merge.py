@@ -11,6 +11,10 @@ from .schedule import TYPE_NAMES, _parse_type_subject
 
 def normalize(row):
     e = dict(row)
+    if e["lesson_type"] == "диф":
+        code, subject = _parse_type_subject("диф." + e["subject"].strip())
+        if code == "диф.зач":
+            e.update(subject=subject, lesson_type=code)
     if not e["lesson_type"] and not e["lesson_type_name"]:
         code, subject = _parse_type_subject(e["subject"].strip())
         if code in TYPE_NAMES:
@@ -25,7 +29,7 @@ def normalize(row):
 def priority(event, periods):
     tags = {tag for source in event["source_ids"] for tag in periods.get(source, ())}
     kind = clean(event["lesson_type_name"])
-    if kind in {"зачёт", "экзамен", "консультация"}:
+    if kind in {"зачёт", "дифференцированный зачёт", "экзамен", "консультация"}:
         return bool(tags & {"Сессия", "Экзаменационная сессия", "Установочная сессия"})
     if kind in {"лекция", "практика", "лабораторная работа", "семинар"}:
         return bool(tags & {"Семестр 1", "Семестр 2"})
