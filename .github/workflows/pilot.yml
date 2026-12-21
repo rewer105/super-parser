@@ -1,5 +1,7 @@
 name: Encrypted schedule audit
 on:
+  schedule:
+    - cron: '37 2 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -45,7 +47,7 @@ jobs:
       - name: Collect and seal
         id: collect
         env:
-          REPORT_MODE: ${{ inputs.mode }}
+          REPORT_MODE: ${{ github.event_name == 'schedule' && 'full' || inputs.mode }}
         run: |
           ulimit -c 0
           test ! -e sealed
